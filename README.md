@@ -10,7 +10,7 @@ Stack historic maps of Massachusetts on top of each other to find old landmarks,
 - Historic town & county maps, 1600s–1960s: Harvard Map Collection (public Cloud-Optimized GeoTIFFs)
 - High-detection areas: NPS American Battlefield Protection Program boundaries, MHC sites by past use, and MassGIS protected open space (to show where detecting is banned or needs a permit)
 
-The map indexes in `data/` are rebuilt with `tools/build-indexes.ps1`.
+The map indexes in `data/` are rebuilt with `tools/build-indexes.ps1` and `tools/build-hotspots.ps1`.
 
 Sites you save in "My sites" are stored only in your own browser.
 

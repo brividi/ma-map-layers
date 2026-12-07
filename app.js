@@ -31,7 +31,7 @@
     { id: 'lidar-hillshade', kind: 'terrain', year: null, title: 'LiDAR bare-earth hillshade', sub: 'Trees removed. Look for stone walls, cellar holes, old roads, dams.', svc: 'LiDAR_ShadedRelief', max: 20 },
     { id: 'lidar-elevation', kind: 'terrain', year: null, title: 'LiDAR elevation (colored)', sub: 'Elevation tint over hillshade, 2013–2021 lidar.', svc: 'Elevation_and_ShadedRelief_from_Lidar_2013to2021', max: 20 },
     { id: 'macris', kind: 'macris', year: null, title: 'MHC historic inventory (MACRIS)', sub: 'Historic buildings, burial grounds, structures and monuments — including ones since demolished.' },
-    { id: 'hotspots', kind: 'hotspot', year: null, title: 'High-detection areas', sub: 'Battlefields, forts and musters, old taverns, banks and stores, commons and ferries: where coins and war relics turn up most.' },
+    { id: 'hotspots', kind: 'hotspot', year: null, title: 'High-detection areas', sub: 'Statewide: battlefields, forts and musters, old taverns, banks and stores, commons and ferries: where coins and war relics turn up most.' },
   ].map(e => ({ ...e, bounds: MA_BOUNDS, statewide: true }));
 
   // Seamless USGS topo coverage for a whole era: every sheet of that period mosaicked together.
@@ -72,7 +72,6 @@
   // with public land shaded so it's clear where detecting is banned or needs a permit.
   const BATTLE_SERVICE = 'https://services1.arcgis.com/fBc8EJBxQRMcHlei/ArcGIS/rest/services/ABPP_Battlefield_Boundaries/FeatureServer';
   const OPENSPACE = 'https://arcgisserver.digital.mass.gov/arcgisserver/rest/services/AGOL/openspace/MapServer';
-  const HOT_MIN_ZOOM = 14;
   const HOT_CATS = [
     { id: 'war', label: 'Military, forts & musters', color: '#b3261e',
       use: /Military|Armory|Barracks|Arsenal|Powder/i, name: /\b(Fort|Battle|Redoubt|Muster|Encampment|Garrison|Minute ?m[ae]n|Training (Field|Green)|Powder House|Arsenal|Armory|Camp [A-Z])/i,
@@ -93,7 +92,7 @@
     { code: 'M', label: 'Town land: check local rules', color: [220, 190, 0], note: 'Town or city land: many towns ban digging in parks and commons. Ask the town (conservation or parks dept.) first.' },
   ];
   const HOT_LAND_OTHER = { label: 'Other protected land: owner permission', color: [130, 130, 130], note: 'Land trust, nonprofit or other protected land. You need the owner\'s permission.' };
-  const hotFilter = { cats: new Set(HOT_CATS.map(c => c.id)), battle: true, land: true, pre1900: true };
+  const hotFilter = { cats: new Set(HOT_CATS.map(c => c.id)), battle: true, land: true, pre1900: true, demoOnly: false };
 
   // ---------- State ----------
   const catalog = new Map();          // id -> entry
@@ -333,10 +332,15 @@
       <a href="#" data-save-mhc="${isArea ? 'a' : 'p'}${p.OBJECTID}">Save to My sites</a></div>`;
   }
 
-  function hotCategories(p) {
-    if (p.TYPE === 'Burial Ground' || /Funerary|Cemetery/i.test(p.USE_TYPE || '')) return [];   // never point people at graves
-    const use = p.USE_TYPE || '', name = `${p.HISTORIC_N || ''} ${p.COMMON_NAM || ''}`;
-    return HOT_CATS.filter(c => c.use.test(use) || c.name.test(name));
+  // Data files are plain <script>s (not fetch) so the page also works when index.html is opened straight from disk.
+  function loadDataScript(u, name) {
+    return new Promise((ok, fail) => {
+      if (window[name]) return ok(window[name]);
+      const s = document.createElement('script'); s.src = u;
+      s.onload = () => (window[name] ? ok(window[name]) : fail(new Error('empty')));
+      s.onerror = () => fail(new Error('load ' + u));
+      document.head.appendChild(s);
+    });
   }
   function pointInGeom(lat, lng, g) {
     const inRing = ring => { let ins = false;
@@ -368,17 +372,18 @@
       this.land = new LandTiles('', { pane: this.pane, opacity: 1, minZoom: 9, maxZoom: 21, attribution: 'Open space: MassGIS' });
       this.battleGroup = L.featureGroup();
       this.points = L.featureGroup().addTo(m);
-      this._update = debounce(() => this._load(), 300);
+      this._update = debounce(() => { if (this.byOid.size) this._count(); }, 300);
       m.on('moveend', this._update, this);
+      m.on('zoomend', this._restyle, this);
       m.on('click', this._onClick, this);
       this.applyFilter();
       this._loadBattles();
       this._load();
     },
     onRemove(m) {
-      m.off('moveend', this._update, this); m.off('click', this._onClick, this);
+      m.off('moveend', this._update, this); m.off('zoomend', this._restyle, this); m.off('click', this._onClick, this);
       [this.land, this.battleGroup, this.points].forEach(l => m.removeLayer(l));
-      this.byOid.clear(); this._token = null;
+      this.byOid.clear();
     },
     setOpacity(o) { const p = this._map && this._map.getPane(this.pane); if (p) p.style.opacity = o; else this._op = o; },
     _setStatus(s) { this.status = s; renderStackStatus(); },
@@ -402,36 +407,47 @@
     async _load() {
       const m = this._map; if (!m) return;
       if (this._op != null) { this.setOpacity(this._op); this._op = null; }
-      if (m.getZoom() < HOT_MIN_ZOOM) { this._setStatus('Battlefields and public land show now; zoom in to street level for taverns, banks, forts and more'); return; }
-      if (this.byOid.size > 25000) { this.points.clearLayers(); this.byOid.clear(); }
-      const token = this._token = {};
-      this._setStatus('Finding high-detection sites…');
-      try {
-        const pts = await MacrisLayer.prototype._query(0, m.getBounds().pad(0.15));
-        if (this._token !== token || !this._map) return;
-        for (const f of pts) {
-          const p = f.properties; if (this.byOid.has(p.OBJECTID)) continue;
-          const cats = hotCategories(p);
-          this.byOid.set(p.OBJECTID, null);
-          if (!cats.length) continue;
-          const [lng, lat] = f.geometry.coordinates;
-          const demo = String(p.DEMOLISHED).trim().toLowerCase() === 'y';
+      if (!this.byOid.size) {
+        this._setStatus('Loading high-detection sites for the whole state…');
+        let rows;
+        try { rows = await loadDataScript('data/hotspots-ma.js?v=1', 'MA_HOTSPOTS'); }
+        catch { this._setStatus('Could not load the high-detection sites'); return; }
+        if (!this._map) return;
+        const r = this._radius();
+        for (const [oid, lat, lng, mask, year, demo, name] of rows) {
+          const cats = HOT_CATS.filter((c, i) => mask & (1 << i));
           const c = cats[0].color;
           const mk = L.circleMarker([lat, lng], {
-            renderer: this._renderer, pane: this.pane, radius: 7, bubblingMouseEvents: false,
-            color: demo ? c : '#1b1b1b', weight: demo ? 3 : 1.5, dashArray: demo ? '3 2' : null,
+            renderer: this._renderer, pane: this.pane, radius: r, bubblingMouseEvents: false,
+            color: demo ? c : '#1b1b1b', weight: demo ? 3 : 1.2, dashArray: demo ? '3 2' : null,
             fillColor: demo ? '#fff' : c, fillOpacity: demo ? 0.75 : 0.95,
-          }).bindPopup(() => hotPopup(p, cats, demo));
-          mk.cats = cats; mk.built = firstYear(p.CONSTRUCTI);
-          this.byOid.set(p.OBJECTID, mk);
+          }).bindPopup('<div class="mhc-pop">Loading…</div>', { maxWidth: 320 });
+          if (name) mk.bindTooltip(name, { direction: 'top', offset: [0, -6] });
+          mk.on('popupopen', e => this._fillPopup(e.popup, oid, cats, !!demo));
+          mk.cats = cats; mk.built = year || null; mk.demo = !!demo;
+          this.byOid.set(oid, mk);
         }
         this.applyFilter();
-        const shown = this.points.getLayers().length;
-        this._setStatus(pts.length >= 6000 ? 'Lots of history here: zoom in further to load every site'
-          : shown ? `${shown} high-detection sites in view` : 'No high-detection sites recorded right here');
-      } catch {
-        if (this._token === token) this._setStatus('Could not reach the MHC inventory — pan to retry');
       }
+      this._count();
+    },
+    _radius() { const z = this._map.getZoom(); return z < 10 ? 2.5 : z < 12 ? 3.5 : z < 14 ? 5 : 7; },
+    _restyle() {
+      const r = this._radius(); if (r === this._r) return; this._r = r;
+      for (const mk of this.byOid.values()) mk.setRadius(mk.demo ? r + 0.5 : r);
+    },
+    _count() {
+      const b = this._map.getBounds(); let n = 0;
+      this.points.eachLayer(mk => { if (b.contains(mk.getLatLng())) n++; });
+      this._setStatus(n ? `${n.toLocaleString()} high-detection sites in view` : 'No high-detection sites recorded in this view');
+    },
+    async _fillPopup(popup, oid, cats, demo) {
+      try {
+        const j = await fetch(`${MHC_SERVICE}/0/query?` + new URLSearchParams({ objectIds: oid, outFields: MHC_FIELDS, returnGeometry: 'false', f: 'json' })).then(r => r.json());
+        const p = j.features && j.features[0] && j.features[0].attributes;
+        if (!p) throw new Error('missing');
+        popup.setContent(hotPopup(p, cats, demo));
+      } catch { popup.setContent('<div class="mhc-pop">Could not load the details for this site. Try again in a moment.</div>'); }
     },
     applyFilter() {
       const m = this._map; if (!m) return;
@@ -439,12 +455,12 @@
       tog(this.land, hotFilter.land);
       tog(this.battleGroup, hotFilter.battle);
       for (const mk of this.byOid.values()) {
-        if (!mk) continue;
-        const ok = mk.cats.some(c => hotFilter.cats.has(c.id)) &&
+        const ok = mk.cats.some(c => hotFilter.cats.has(c.id)) && (!hotFilter.demoOnly || mk.demo) &&
           (mk.built == null || (mk.built <= yearHi && (!hotFilter.pre1900 || mk.built < 1900)));
         const has = this.points.hasLayer(mk);
         if (ok && !has) this.points.addLayer(mk); else if (!ok && has) this.points.removeLayer(mk);
       }
+      if (this.byOid.size) this._count();
     },
     // Clicking open map: which battlefield is this, and who owns the land?
     async _onClick(e) {
@@ -574,7 +590,6 @@
     applyOrder();
     if (!silent) {
       if (entry.kind === 'macris' && map.getZoom() < MACRIS_MIN_ZOOM) toast('Zoom in to street level to see historic sites');
-      if (entry.kind === 'hotspot' && map.getZoom() < HOT_MIN_ZOOM) toast('Battlefields and public land are on. Zoom in to street level to see taverns, banks, forts and more');
       if (entry.kind === 'atlas' && map.getZoom() < ATLAS_MIN_ZOOM) toast('Zoom in closer to see this atlas');
       if (entry.kind === 'topo' && map.getZoom() < TOPO_MIN_ZOOM) toast('Zoom in closer to see this topo map');
     }
@@ -671,15 +686,7 @@
 
   // Static indexes built by tools/build-indexes.ps1 (every MA USGS topo edition; Harvard's georeferenced maps).
   async function loadIndexes() {
-    // Plain <script> files (not fetch) so the page also works when index.html is opened straight from disk.
-    const get = (u, name) => new Promise((ok, fail) => {
-      if (window[name]) return ok(window[name]);
-      const s = document.createElement('script'); s.src = u;
-      s.onload = () => (window[name] ? ok(window[name]) : fail(new Error('empty')));
-      s.onerror = () => fail(new Error('load ' + u));
-      document.head.appendChild(s);
-    });
-    const [topos, harvard] = await Promise.allSettled([get('data/usgs-topos-ma.js?v=5', 'MA_TOPOS'), get('data/harvard-ma.js?v=5', 'MA_HARVARD')]);
+    const [topos, harvard] = await Promise.allSettled([loadDataScript('data/usgs-topos-ma.js?v=5', 'MA_TOPOS'), loadDataScript('data/harvard-ma.js?v=5', 'MA_HARVARD')]);
     if (topos.status === 'fulfilled') {
       for (const t of topos.value) {
         const [w, s, e, n] = t.b;
@@ -799,9 +806,10 @@
         <label class="hot-row"><input type="checkbox" data-hot="battle" ${hotFilter.battle ? 'checked' : ''}><i class="bf"></i>Revolutionary War battlefields (National Park Service)</label>
         <div class="hot-cats">${cats}</div>
         <label class="hot-row"><input type="checkbox" data-hot="pre1900" ${hotFilter.pre1900 ? 'checked' : ''}> Only places built before 1900</label>
+        <label class="hot-row"><input type="checkbox" data-hot="demoOnly" ${hotFilter.demoOnly ? 'checked' : ''}> Only buildings that are gone (cellar holes, lost sites)</label>
         <label class="hot-row"><input type="checkbox" data-hot="land" ${hotFilter.land ? 'checked' : ''}> Shade public &amp; protected land</label>
         ${hotFilter.land ? `<div class="mhc-legend">${land}</div>` : ''}
-        <p class="hint">A hollow dashed ring means the building is gone. Click anywhere on the map to see which battlefield it's in and who owns the land.
+        <p class="hint">Dots cover the whole state; hover one for its name. A hollow dashed ring means the building is gone. Click anywhere on the map to see which battlefield it's in and who owns the land.
           Burial grounds are left out on purpose: disturbing graves is a crime.</p>
         <p class="hot-warn"><b>Check before you swing.</b> Much of Lexington, Concord, Bunker Hill and Dorchester Heights is National Park land, where detecting is a federal crime.
           State land needs permits, and private land needs the owner's OK.</p>
