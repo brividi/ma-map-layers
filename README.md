@@ -7,6 +7,10 @@ Stack historic maps of Massachusetts on top of each other to find old landmarks,
 - USGS historical topographic maps, 1886–1989: USGS Historical Topographic Map Collection, served by Esri
 - Aerial photos, 1990s–2025, and LiDAR terrain: MassGIS
 - Historic properties inventory: Massachusetts Historical Commission (the data behind MACRIS), served by MassGIS
+- Historic town & county maps, 1600s–1960s: Harvard Map Collection (public Cloud-Optimized GeoTIFFs)
+- High-detection areas: NPS American Battlefield Protection Program boundaries, MHC sites by past use, and MassGIS protected open space (to show where detecting is banned or needs a permit)
+
+The map indexes in `data/` are rebuilt with `tools/build-indexes.ps1`.
 
 Sites you save in "My sites" are stored only in your own browser.
 

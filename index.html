@@ -6,7 +6,7 @@
   <title>MA Map Layers — historic map overlay for Massachusetts</title>
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
         integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="">
-  <link rel="stylesheet" href="style.css?v=3">
+  <link rel="stylesheet" href="style.css?v=5">
 </head>
 <body>
   <aside id="sidebar">
@@ -82,14 +82,22 @@
       <ul>
         <li><b>Town &amp; city atlases, 1798–1938</b> — georeferenced by the
           <a href="https://www.leventhalmap.org/projects/digital-projects/atlascope/" target="_blank" rel="noopener">Leventhal Map &amp; Education Center</a> (Boston Public Library) for Atlascope. Building-by-building, with owner names. Mostly eastern MA cities and some towns.</li>
-        <li><b>USGS topographic maps, 1886–1989</b> — every edition from the USGS Historical Topographic Map Collection, served by Esri. Statewide. Shows houses as dots, mills, roads, cemeteries.</li>
+        <li><b>Historic town &amp; county maps, 1600s–1960s</b> — about 200 georeferenced maps from the
+          <a href="https://library.harvard.edu/libraries/harvard-map-collection" target="_blank" rel="noopener">Harvard Map Collection</a>, including the 1830–31 town survey maps, 1850s town and county wall maps (many with owners' names at each house), harbor charts, and Sanborn and Bromley atlas plates for Boston neighborhoods.</li>
+        <li><b>USGS topographic maps, 1886–1989</b> — all 1,457 Massachusetts editions from the USGS Historical Topographic Map Collection, served by Esri, plus seamless “by era” layers that join every sheet from one period. Shows houses as dots, mills, roads, cemeteries.</li>
         <li><b>Aerial photos, 1990s–2025</b> and <b>LiDAR terrain</b> — <a href="https://www.mass.gov/orgs/massgis-bureau-of-geographic-information" target="_blank" rel="noopener">MassGIS</a>. The LiDAR hillshade strips away trees and often shows stone walls, cellar holes, old roads and mill dams.</li>
         <li><b>Historic sites inventory</b> — the <a href="https://www.sec.state.ma.us/divisions/mhc/" target="_blank" rel="noopener">Massachusetts Historical Commission</a>'s inventory of historic buildings, structures, monuments and burial grounds (the data behind <a href="https://mhc-macris.net/" target="_blank" rel="noopener">MACRIS</a>), served by MassGIS. About 10,000 entries are marked demolished, which can point to buildings that are gone today. Archaeological site locations are kept confidential and are not included.</li>
+        <li><b>High-detection areas</b> — Revolutionary War battlefield boundaries from the National Park Service
+          <a href="https://www.nps.gov/subjects/battlefields/american-battlefield-protection-program.htm" target="_blank" rel="noopener">American Battlefield Protection Program</a>,
+          plus MHC inventory sites whose recorded use was military, tavern or inn, bank, store, post office, blacksmith, common, meeting house, ferry or wharf.
+          Public and protected land is shaded from MassGIS <a href="https://www.mass.gov/info-details/massgis-data-protected-and-recreational-openspace" target="_blank" rel="noopener">Protected and Recreational OpenSpace</a>.
+          A high-detection site is a lead to research, not permission to dig.</li>
       </ul>
       <p>Coverage is uneven: no source has a map for every town every year. Use “Maps here” to see what exists for the place on screen.</p>
       <h3>Before you dig</h3>
       <p>In Massachusetts, digging or collecting on state or public land needs a permit from the
         <a href="https://www.sec.state.ma.us/divisions/mhc/" target="_blank" rel="noopener">Massachusetts Historical Commission</a> (State Archaeologist), and DCR land has its own rules for metal detecting.
+        Metal detecting and collecting are illegal on National Park Service and other federal land, including Minute Man and Boston National Historical Parks (36 CFR 2.1, ARPA).
         On private land you need the owner's permission. Disturbing human burials, marked or unmarked, is a crime; stop and call police and the MHC if you find remains.
         Sites you save here stay in your browser and are never uploaded.</p>
     </section>
@@ -127,6 +135,6 @@
 
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
           integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
-  <script src="app.js?v=3"></script>
+  <script src="app.js?v=5"></script>
 </body>
 </html>

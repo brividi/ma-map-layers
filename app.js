@@ -31,10 +31,25 @@
     { id: 'lidar-hillshade', kind: 'terrain', year: null, title: 'LiDAR bare-earth hillshade', sub: 'Trees removed. Look for stone walls, cellar holes, old roads, dams.', svc: 'LiDAR_ShadedRelief', max: 20 },
     { id: 'lidar-elevation', kind: 'terrain', year: null, title: 'LiDAR elevation (colored)', sub: 'Elevation tint over hillshade, 2013–2021 lidar.', svc: 'Elevation_and_ShadedRelief_from_Lidar_2013to2021', max: 20 },
     { id: 'macris', kind: 'macris', year: null, title: 'MHC historic inventory (MACRIS)', sub: 'Historic buildings, burial grounds, structures and monuments — including ones since demolished.' },
+    { id: 'hotspots', kind: 'hotspot', year: null, title: 'High-detection areas', sub: 'Battlefields, forts and musters, old taverns, banks and stores, commons and ferries: where coins and war relics turn up most.' },
   ].map(e => ({ ...e, bounds: MA_BOUNDS, statewide: true }));
 
-  const KIND_LABEL = { atlas: 'Town & city atlases', topo: 'USGS topographic maps', aerial: 'Aerial photos', terrain: 'Terrain (LiDAR)', macris: 'Historic sites (Mass. Historical Commission)' };
-  const KIND_COLOR = { atlas: '#9a4a1c', topo: '#8a6d1f', aerial: '#2f6b8a', terrain: '#4f6b3a', macris: '#6b4f9a' };
+  // Seamless USGS topo coverage for a whole era: every sheet of that period mosaicked together.
+  const TOPO_ERAS = [
+    { id: 'topoera-1890', year: 1893, title: 'USGS topos c. 1886–1899, seamless', sub: '1:62,500 — covers the whole state', where: 'Map_Scale=62500 AND DateCurrent<=1899' },
+    { id: 'topoera-1910', year: 1915, title: 'USGS topos 1900–1930s, seamless', sub: '1:62,500 — revised sheets, partial coverage', where: 'Map_Scale=62500 AND DateCurrent BETWEEN 1900 AND 1939' },
+    { id: 'topoera-1940', year: 1943, title: 'USGS topos 1935–1949, seamless', sub: '1:31,680 and 1:24,000 (wartime surveys)', where: 'Map_Scale IN (24000,25000,31680) AND DateCurrent BETWEEN 1935 AND 1949' },
+    { id: 'topoera-1950', year: 1955, title: 'USGS topos 1950s, seamless', sub: '1:24,000 and 1:31,680', where: 'Map_Scale IN (24000,25000,31680) AND DateCurrent BETWEEN 1950 AND 1959' },
+    { id: 'topoera-1970', year: 1970, title: 'USGS topos 1960s–1970s, seamless', sub: '1:24,000 and 1:25,000', where: 'Map_Scale IN (24000,25000) AND DateCurrent BETWEEN 1960 AND 1979' },
+    { id: 'topoera-1985', year: 1985, title: 'USGS topos 1980s–1990s, seamless', sub: '1:25,000', where: 'Map_Scale IN (24000,25000) AND DateCurrent BETWEEN 1980 AND 1999' },
+  ].map(e => ({ ...e, kind: 'topoera', bounds: MA_BOUNDS, statewide: true, minZoom: 11 }));
+
+  const KIND_LABEL = {
+    atlas: 'Town & city atlases (Leventhal Center)', harvard: 'Historic town & county maps (Harvard)', topoera: 'USGS topos by era — whole area',
+    topo: 'USGS topo sheets', aerial: 'Aerial photos', terrain: 'Terrain (LiDAR)', macris: 'Historic sites (Mass. Historical Commission)',
+  };
+  const KIND_COLOR = { atlas: '#9a4a1c', harvard: '#a3366b', topoera: '#6d5410', topo: '#8a6d1f', aerial: '#2f6b8a', terrain: '#4f6b3a', macris: '#6b4f9a' };
+  const KIND_ORDER = ['atlas', 'harvard', 'topoera', 'topo', 'aerial', 'terrain'];
 
   // MHC inventory (MACRIS data), hosted by MassGIS.
   const MHC_SERVICE = 'https://services1.arcgis.com/hGdibHYSPO59RG1h/ArcGIS/rest/services/MHC_Inventory_GDB/FeatureServer';
@@ -53,14 +68,40 @@
   const MHC_DEMOLISHED = '#c0392b';
   const macrisFilter = { types: new Set(MHC_TYPES), demolishedOnly: false };
 
+  // High-detection areas: NPS battlefield boundaries + MHC sites whose past use drew money or soldiers,
+  // with public land shaded so it's clear where detecting is banned or needs a permit.
+  const BATTLE_SERVICE = 'https://services1.arcgis.com/fBc8EJBxQRMcHlei/ArcGIS/rest/services/ABPP_Battlefield_Boundaries/FeatureServer';
+  const OPENSPACE = 'https://arcgisserver.digital.mass.gov/arcgisserver/rest/services/AGOL/openspace/MapServer';
+  const HOT_MIN_ZOOM = 14;
+  const HOT_CATS = [
+    { id: 'war', label: 'Military, forts & musters', color: '#b3261e',
+      use: /Military|Armory|Barracks|Arsenal|Powder/i, name: /\b(Fort|Battle|Redoubt|Muster|Encampment|Garrison|Minute ?m[ae]n|Training (Field|Green)|Powder House|Arsenal|Armory|Camp [A-Z])/i,
+      why: 'Soldiers or militia camped, drilled, marched or fought here. Buttons, musket balls, buckles and coins often turn up nearby.' },
+    { id: 'tavern', label: 'Taverns & inns', color: '#d08a00',
+      use: /Tavern|Hotel or Inn|Boarding House/i, name: /\b(Tavern|Inn|Ordinary|Coffee House|Stage House|Hotel)\b/i,
+      why: 'Travelers paid, gambled and lost coins at taverns and inns. Yards, stable areas, wells and the roadside in front are classic find spots.' },
+    { id: 'money', label: 'Banks, stores & post offices', color: '#2e7d32',
+      use: /Bank|Store|Market|Post Office|Blacksmith|Toll|Custom/i, name: /\b(Bank|Store|Toll|Custom House|Exchange|Smithy|Blacksmith)\b/i,
+      why: 'Money changed hands here every day. Coins, tokens and trade items were dropped around doorways, yards and privies.' },
+    { id: 'gather', label: 'Commons, meeting houses & ferries', color: '#1f6fb2',
+      use: /Common|Meeting House|Fair|Picnic|Bandstand|Ferry|Wharf/i, name: /\b(Common|Meeting ?house|Ferry|Wharf|Fair ?grounds?|Grove|Landing)\b/i,
+      why: 'Crowds gathered here for town meetings, militia training days, fairs, picnics and river crossings, and lost coins and keepsakes.' },
+  ];
+  const HOT_LAND = [   // MassGIS open space OWNER_TYPE
+    { code: 'F', label: 'Federal land: no detecting', color: [200, 30, 30], note: 'Metal detecting and collecting are banned on National Park and other federal land (36 CFR 2.1, ARPA). Fines and jail time apply.' },
+    { code: 'S', label: 'State land: permit needed', color: [230, 120, 0], note: 'State land (DCR, MassWildlife, etc.): detecting needs a DCR permit where allowed at all, and digging for artifacts needs an MHC permit.' },
+    { code: 'M', label: 'Town land: check local rules', color: [220, 190, 0], note: 'Town or city land: many towns ban digging in parks and commons. Ask the town (conservation or parks dept.) first.' },
+  ];
+  const HOT_LAND_OTHER = { label: 'Other protected land: owner permission', color: [130, 130, 130], note: 'Land trust, nonprofit or other protected land. You need the owner\'s permission.' };
+  const hotFilter = { cats: new Set(HOT_CATS.map(c => c.id)), battle: true, land: true, pre1900: true };
+
   // ---------- State ----------
   const catalog = new Map();          // id -> entry
   STATEWIDE.forEach(e => catalog.set(e.id, e));
+  TOPO_ERAS.forEach(e => catalog.set(e.id, e));
   let stack = [];                     // [{entry, layer, opacity, visible, pane}], index 0 = top
   let paneSeq = 0;
   let yearLo = YEAR_MIN, yearHi = YEAR_MAX;
-  const topoCovered = [];             // bounds already searched for topos
-  let topoSearching = false;
   let swipeOn = false, swipeX = 0.5;
   let cmp = null;                     // compare mode: { a, b, v (0-1), mode: 'fade' | 'swipe' } — A underneath, B on top
 
@@ -128,7 +169,8 @@
     return group;
   }
 
-  // USGS topo: one exportImage request per view, locked to a single scanned sheet.
+  // USGS topo: one exportImage request per view — either one scanned sheet (entry.oid)
+  // or every sheet of an era mosaicked together (entry.where).
   const TopoLayer = L.Layer.extend({
     initialize(entry, pane) { this.entry = entry; this.pane = pane; this.opacity = 1; this.status = ''; },
     onAdd(m) {
@@ -146,7 +188,8 @@
     _setStatus(s) { this.status = s; renderStackStatus(); },
     _request() {
       const m = this._map; if (!m) return;
-      if (m.getZoom() < TOPO_MIN_ZOOM) { this._setStatus('Zoom in to see this map'); if (this._img) this._img.setOpacity(0); return; }
+      if (m.getZoom() < (this.entry.minZoom || TOPO_MIN_ZOOM)) { this._setStatus('Zoom in to see this map'); if (this._img) this._img.setOpacity(0); return; }
+      if (this._img) this._img.setOpacity(this.opacity);
       const view = m.getBounds();
       const eb = this.entry.bounds;
       if (!view.intersects(eb)) { this._setStatus('Outside this map’s area'); return; }
@@ -154,15 +197,19 @@
         [Math.max(view.getSouth(), eb.getSouth()), Math.max(view.getWest(), eb.getWest())],
         [Math.min(view.getNorth(), eb.getNorth()), Math.min(view.getEast(), eb.getEast())]);
       const sw = m.project(b.getSouthWest()), ne = m.project(b.getNorthEast());
-      let w = Math.round(Math.abs(ne.x - sw.x)), h = Math.round(Math.abs(sw.y - ne.y));
+      const p1 = L.CRS.EPSG3857.project(b.getSouthWest()), p2 = L.CRS.EPSG3857.project(b.getNorthEast());
+      // The server draws nothing coarser than ~60 m per pixel, so ask for a sharper image when zoomed out.
+      let w = Math.max(Math.abs(ne.x - sw.x), Math.abs(p2.x - p1.x) / 50);
+      let h = Math.max(Math.abs(sw.y - ne.y), Math.abs(p2.y - p1.y) / 50);
       const scale = Math.min(1, 4000 / Math.max(w, 1), 4000 / Math.max(h, 1));
       w = Math.max(16, Math.round(w * scale)); h = Math.max(16, Math.round(h * scale));
-      const p1 = L.CRS.EPSG3857.project(b.getSouthWest()), p2 = L.CRS.EPSG3857.project(b.getNorthEast());
-      const rule = JSON.stringify({ mosaicMethod: 'esriMosaicLockRaster', lockRasterIds: [this.entry.oid] });
+      const rule = JSON.stringify(this.entry.where
+        ? { mosaicMethod: 'esriMosaicAttribute', where: `State='MA' AND ${this.entry.where}`, sortField: 'DateCurrent', sortValue: String(this.entry.year) }
+        : { mosaicMethod: 'esriMosaicLockRaster', lockRasterIds: [this.entry.oid] });
       const url = `${TOPO_SERVICE}/exportImage?bbox=${p1.x},${p1.y},${p2.x},${p2.y}&bboxSR=3857&imageSR=3857` +
         `&size=${w},${h}&format=jpgpng&f=image&mosaicRule=${encodeURIComponent(rule)}`;
       const token = this._token = {};
-      this._setStatus('Loading from USGS… (can take 10–20 s)');
+      this._setStatus('Loading from USGS…');
       const img = new Image();
       img.onload = () => {
         if (this._token !== token || !this._map) return;
@@ -286,8 +333,225 @@
       <a href="#" data-save-mhc="${isArea ? 'a' : 'p'}${p.OBJECTID}">Save to My sites</a></div>`;
   }
 
+  function hotCategories(p) {
+    if (p.TYPE === 'Burial Ground' || /Funerary|Cemetery/i.test(p.USE_TYPE || '')) return [];   // never point people at graves
+    const use = p.USE_TYPE || '', name = `${p.HISTORIC_N || ''} ${p.COMMON_NAM || ''}`;
+    return HOT_CATS.filter(c => c.use.test(use) || c.name.test(name));
+  }
+  function pointInGeom(lat, lng, g) {
+    const inRing = ring => { let ins = false;
+      for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+        const [xi, yi] = ring[i], [xj, yj] = ring[j];
+        if ((yi > lat) !== (yj > lat) && lng < ((xj - xi) * (lat - yi)) / (yj - yi) + xi) ins = !ins;
+      } return ins; };
+    const polys = g.type === 'Polygon' ? [g.coordinates] : g.type === 'MultiPolygon' ? g.coordinates : [];
+    return polys.some(rings => inRing(rings[0]) && !rings.slice(1).some(inRing));
+  }
+  const landSym = ([r, g, b], a) => ({ type: 'esriSFS', style: 'esriSFSSolid', color: [r, g, b, a], outline: { type: 'esriSLS', style: 'esriSLSSolid', color: [r, g, b, 230], width: 1 } });
+  const LAND_DYNAMIC = JSON.stringify([{ id: 0, source: { type: 'mapLayer', mapLayerId: 0 }, drawingInfo: { renderer: {
+    type: 'uniqueValue', field1: 'OWNER_TYPE', defaultSymbol: landSym(HOT_LAND_OTHER.color, 45),
+    uniqueValueInfos: HOT_LAND.map(l => ({ value: l.code, symbol: landSym(l.color, l.code === 'F' ? 110 : 85) })) } } }]);
+  const LandTiles = L.TileLayer.extend({
+    getTileUrl(c) {
+      const size = this.getTileSize(), nw = c.scaleBy(size), se = nw.add(size);
+      const crs = this._map.options.crs, z = c.z;
+      const a = crs.project(this._map.unproject(nw, z)), b = crs.project(this._map.unproject(se, z));
+      return `${OPENSPACE}/export?bbox=${a.x},${b.y},${b.x},${a.y}&bboxSR=3857&imageSR=3857&size=${size.x},${size.y}` +
+        `&format=png32&transparent=true&f=image&dynamicLayers=${encodeURIComponent(LAND_DYNAMIC)}`;
+    },
+  });
+
+  const HotspotLayer = L.Layer.extend({
+    initialize(entry, pane) { this.entry = entry; this.pane = pane; this.status = ''; this.byOid = new Map(); this.battles = []; },
+    onAdd(m) {
+      this._renderer = L.canvas({ pane: this.pane, padding: 0.3, tolerance: 4 });
+      this.land = new LandTiles('', { pane: this.pane, opacity: 1, minZoom: 9, maxZoom: 21, attribution: 'Open space: MassGIS' });
+      this.battleGroup = L.featureGroup();
+      this.points = L.featureGroup().addTo(m);
+      this._update = debounce(() => this._load(), 300);
+      m.on('moveend', this._update, this);
+      m.on('click', this._onClick, this);
+      this.applyFilter();
+      this._loadBattles();
+      this._load();
+    },
+    onRemove(m) {
+      m.off('moveend', this._update, this); m.off('click', this._onClick, this);
+      [this.land, this.battleGroup, this.points].forEach(l => m.removeLayer(l));
+      this.byOid.clear(); this._token = null;
+    },
+    setOpacity(o) { const p = this._map && this._map.getPane(this.pane); if (p) p.style.opacity = o; else this._op = o; },
+    _setStatus(s) { this.status = s; renderStackStatus(); },
+    async _loadBattles() {
+      if (this.battles.length) return;
+      try {
+        const get = layer => fetch(`${BATTLE_SERVICE}/${layer}/query?` + new URLSearchParams({
+          where: "STATE='MA'", outFields: 'NAME,WAR,BOUNDARY,Acres', outSR: '4326', maxAllowableOffset: '0.0002', geometryPrecision: '5', f: 'geojson' })).then(r => r.json());
+        const [study, core] = await Promise.all([get(5), get(6)]);
+        if (!this._map) return;
+        const add = (fc, core) => (fc.features || []).forEach(f => {
+          this.battles.push({ f, core });
+          L.geoJSON(f, { renderer: this._renderer, pane: this.pane, interactive: false,
+            style: core ? { color: '#8e1b14', weight: 2, fillColor: '#b3261e', fillOpacity: 0.16 }
+                        : { color: '#b3261e', weight: 1.5, dashArray: '6 5', fill: false } }).addTo(this.battleGroup);
+        });
+        add(study, false); add(core, true);
+        this.battleGroup.eachLayer(l => l.bringToBack && l.bringToBack());
+      } catch { toast('Could not load the battlefield boundaries'); }
+    },
+    async _load() {
+      const m = this._map; if (!m) return;
+      if (this._op != null) { this.setOpacity(this._op); this._op = null; }
+      if (m.getZoom() < HOT_MIN_ZOOM) { this._setStatus('Battlefields and public land show now; zoom in to street level for taverns, banks, forts and more'); return; }
+      if (this.byOid.size > 25000) { this.points.clearLayers(); this.byOid.clear(); }
+      const token = this._token = {};
+      this._setStatus('Finding high-detection sites…');
+      try {
+        const pts = await MacrisLayer.prototype._query(0, m.getBounds().pad(0.15));
+        if (this._token !== token || !this._map) return;
+        for (const f of pts) {
+          const p = f.properties; if (this.byOid.has(p.OBJECTID)) continue;
+          const cats = hotCategories(p);
+          this.byOid.set(p.OBJECTID, null);
+          if (!cats.length) continue;
+          const [lng, lat] = f.geometry.coordinates;
+          const demo = String(p.DEMOLISHED).trim().toLowerCase() === 'y';
+          const c = cats[0].color;
+          const mk = L.circleMarker([lat, lng], {
+            renderer: this._renderer, pane: this.pane, radius: 7, bubblingMouseEvents: false,
+            color: demo ? c : '#1b1b1b', weight: demo ? 3 : 1.5, dashArray: demo ? '3 2' : null,
+            fillColor: demo ? '#fff' : c, fillOpacity: demo ? 0.75 : 0.95,
+          }).bindPopup(() => hotPopup(p, cats, demo));
+          mk.cats = cats; mk.built = firstYear(p.CONSTRUCTI);
+          this.byOid.set(p.OBJECTID, mk);
+        }
+        this.applyFilter();
+        const shown = this.points.getLayers().length;
+        this._setStatus(pts.length >= 6000 ? 'Lots of history here: zoom in further to load every site'
+          : shown ? `${shown} high-detection sites in view` : 'No high-detection sites recorded right here');
+      } catch {
+        if (this._token === token) this._setStatus('Could not reach the MHC inventory — pan to retry');
+      }
+    },
+    applyFilter() {
+      const m = this._map; if (!m) return;
+      const tog = (l, on) => { if (on && !m.hasLayer(l)) l.addTo(m); else if (!on && m.hasLayer(l)) m.removeLayer(l); };
+      tog(this.land, hotFilter.land);
+      tog(this.battleGroup, hotFilter.battle);
+      for (const mk of this.byOid.values()) {
+        if (!mk) continue;
+        const ok = mk.cats.some(c => hotFilter.cats.has(c.id)) &&
+          (mk.built == null || (mk.built <= yearHi && (!hotFilter.pre1900 || mk.built < 1900)));
+        const has = this.points.hasLayer(mk);
+        if (ok && !has) this.points.addLayer(mk); else if (!ok && has) this.points.removeLayer(mk);
+      }
+    },
+    // Clicking open map: which battlefield is this, and who owns the land?
+    async _onClick(e) {
+      if (addingSite || (!hotFilter.battle && !hotFilter.land)) return;
+      const { lat, lng } = e.latlng;
+      const fields = hotFilter.battle ? this.battles.filter(b => pointInGeom(lat, lng, b.f.geometry)) : [];
+      const seen = new Set();
+      const bf = fields.filter(b => { const k = b.f.properties.NAME.toLowerCase(); if (seen.has(k)) return false; seen.add(k); return true; })
+        .map(b => { const core = fields.some(x => x.core && x.f.properties.NAME.toLowerCase() === b.f.properties.NAME.toLowerCase());
+          return `<div class="hot-battle"><b>${esc(b.f.properties.NAME)}</b> — ${esc(cap(b.f.properties.WAR))} battlefield
+            <small>${core ? 'Inside the core area, where the main fighting happened.' : 'Inside the wider study area (troop movements, camps, skirmishes).'}</small></div>`; });
+      let land = null;
+      if (hotFilter.land) {
+        try {
+          const j = await fetch(`${OPENSPACE}/0/query?` + new URLSearchParams({ geometry: `${lng},${lat}`, geometryType: 'esriGeometryPoint', inSR: '4326',
+            spatialRel: 'esriSpatialRelIntersects', outFields: 'SITE_NAME,FEE_OWNER,OWNER_TYPE,PUB_ACCESS', returnGeometry: 'false', f: 'json' })).then(r => r.json());
+          land = (j.features || [])[0]?.attributes || null;
+        } catch { land = undefined; }
+      }
+      if (!this._map) return;
+      if (!bf.length && land === null) return;
+      const lt = land && (HOT_LAND.find(l => l.code === land.OWNER_TYPE) || HOT_LAND_OTHER);
+      const landHtml = land ? `<div class="hot-land" style="border-color:rgb(${lt.color})"><b>${esc(clean(land.SITE_NAME) || 'Protected land')}</b>
+            <small>Owner: ${esc(clean(land.FEE_OWNER) || 'unknown')}</small><span>${esc(lt.note)}</span></div>`
+        : land === undefined ? '<div class="hot-land"><span>Could not check land ownership here.</span></div>'
+        : hotFilter.land ? '<div class="hot-land ok"><span>Not on mapped public or protected land. If it\'s private property, get the owner\'s permission first.</span></div>' : '';
+      L.popup({ maxWidth: 300 }).setLatLng(e.latlng).setContent(`<div class="mhc-pop">${bf.join('')}${landHtml}
+        ${bf.length ? '<div class="mhc-foot">Battlefield lines: National Park Service American Battlefield Protection Program.</div>' : ''}</div>`).openOn(this._map);
+    },
+  });
+  const cap = s => String(s || '').toLowerCase().replace(/\b\w/g, c => c.toUpperCase());
+
+  function hotPopup(p, cats, demo) {
+    const head = cats.map(c => `<span class="hot-tag" style="background:${c.color}">${esc(c.label)}</span>`).join('');
+    return `<div class="hot-why">${head}<p>${esc(cats[0].why)}</p>
+      ${demo ? '<p><b>The building is gone.</b> Its yard and cellar area may hold finds, but check who owns the land now.</p>' : ''}</div>` +
+      macrisPopup(p, false) +
+      `<div class="mhc-foot hot-legal">Always get the landowner's permission. No detecting on federal land; state land needs permits.</div>`;
+  }
+
+  // Harvard Map Collection: Cloud-Optimized GeoTIFFs read straight from Harvard's server.
+  // A volume of atlas plates loads only the plates near the view.
+  let cogLibs = null;
+  function loadCogLibs() {
+    const add = src => new Promise((res, rej) => { const s = document.createElement('script'); s.src = src; s.onload = res; s.onerror = rej; document.head.appendChild(s); });
+    return cogLibs || (cogLibs = add('https://unpkg.com/georaster@1.6.0/dist/georaster.browser.bundle.min.js')
+      .then(() => add('https://unpkg.com/georaster-layer-for-leaflet@3.10.0/dist/v3/webpack/bundle/georaster-layer-for-leaflet.min.js')));
+  }
+  const HarvardLayer = L.Layer.extend({
+    initialize(entry, pane) { this.entry = entry; this.pane = pane; this.opacity = 1; this.status = ''; this.plates = new Map(); },
+    onAdd(m) {
+      this.group = L.layerGroup().addTo(m);
+      this._update = debounce(() => this._load(), 250);
+      m.on('moveend', this._update, this);
+      this._load();
+    },
+    onRemove(m) { m.off('moveend', this._update, this); m.removeLayer(this.group); this.plates.clear(); this._gone = true; },
+    setOpacity(o) { this.opacity = o; this.group && this.group.eachLayer(l => l.setOpacity(o)); },
+    _setStatus(s) { this.status = s; renderStackStatus(); },
+    async _load() {
+      const m = this._map; if (!m) return;
+      const multi = this.entry.plates.length > 1 && this.entry.plates.every(p => p.bounds.getNorth() - p.bounds.getSouth() < 0.05);
+      const minZ = multi ? 14 : 11;
+      if (m.getZoom() < minZ) { this._setStatus(multi ? 'Zoom in to street level to see these plates' : 'Zoom in to see this map'); return; }
+      const near = this.entry.plates.filter(p => p.bounds.intersects(m.getBounds().pad(0.3)) && !this.plates.has(p.url));
+      if (!near.length) { if (!this.plates.size) this._setStatus('Outside this map’s area'); return; }
+      this._setStatus('Loading from Harvard…');
+      try {
+        await loadCogLibs();
+        await Promise.all(near.slice(0, 24).map(async p => {
+          this.plates.set(p.url, null);
+          const gr = await parseGeoraster(p.url);
+          if (this._gone) return;
+          // Scans rotated onto the map have black (or alpha-0) corners: draw those as see-through.
+          // Many of these JPEG-compressed files store colour as YCbCr, which must be converted to RGB.
+          let ycbcr = false;
+          try { ycbcr = (await gr._geotiff.getImage()).fileDirectory.PhotometricInterpretation === 6; } catch { /* assume RGB */ }
+          const bands = gr.numberOfRasters;
+          const clamp = x => (x < 0 ? 0 : x > 255 ? 255 : Math.round(x));
+          const lyr = new GeoRasterLayer({
+            georaster: gr, pane: this.pane, opacity: this.opacity, resolution: 256, keepBuffer: 4,
+            pixelValuesToColorFn: v => {
+              if (bands === 4 && v[3] === 0) return null;
+              let r = v[0], g = bands >= 3 ? v[1] : v[0], b = bands >= 3 ? v[2] : v[0];
+              if (ycbcr && bands >= 3) {
+                const Y = v[0], cb = v[1] - 128, cr = v[2] - 128;
+                r = clamp(Y + 1.402 * cr); g = clamp(Y - 0.344136 * cb - 0.714136 * cr); b = clamp(Y + 1.772 * cb);
+              }
+              return r < 6 && g < 6 && b < 6 ? null : `rgb(${r},${g},${b})`;
+            },
+          });
+          this.plates.set(p.url, lyr);
+          this.group.addLayer(lyr);
+        }));
+        this._setStatus(near.length > 24 ? 'Pan or zoom to load more plates' : '');
+      } catch (e) {
+        near.forEach(p => { if (!this.plates.get(p.url)) this.plates.delete(p.url); });
+        this._setStatus('Could not load from Harvard — pan to retry');
+      }
+    },
+  });
+
   function makeLayer(entry, pane) {
+    if (entry.kind === 'harvard') return new HarvardLayer(entry, pane);
+    if (entry.kind === 'topo' || entry.kind === 'topoera') return new TopoLayer(entry, pane);
     if (entry.kind === 'macris') return new MacrisLayer(entry, pane);
+    if (entry.kind === 'hotspot') return new HotspotLayer(entry, pane);
     if (entry.kind === 'atlas') return makeAtlasLayer(entry, pane);
     if (entry.kind === 'topo') return new TopoLayer(entry, pane);
     return makeTileLayer(entry, pane);
@@ -301,7 +565,7 @@
     const pane = 'stack' + (++paneSeq);
     map.createPane(pane);
     const layer = makeLayer(entry, pane);
-    const item = { entry, layer, pane, opacity: ['aerial', 'terrain', 'macris'].includes(entry.kind) ? 1 : 0.85, visible: true };
+    const item = { entry, layer, pane, opacity: ['aerial', 'terrain', 'macris', 'hotspot'].includes(entry.kind) ? 1 : 0.85, visible: true };
     layer.on && layer.on('failed', () => toast('Could not load ' + entry.title));
     stack.unshift(item);
     layer.addTo(map);
@@ -310,6 +574,7 @@
     applyOrder();
     if (!silent) {
       if (entry.kind === 'macris' && map.getZoom() < MACRIS_MIN_ZOOM) toast('Zoom in to street level to see historic sites');
+      if (entry.kind === 'hotspot' && map.getZoom() < HOT_MIN_ZOOM) toast('Battlefields and public land are on. Zoom in to street level to see taverns, banks, forts and more');
       if (entry.kind === 'atlas' && map.getZoom() < ATLAS_MIN_ZOOM) toast('Zoom in closer to see this atlas');
       if (entry.kind === 'topo' && map.getZoom() < TOPO_MIN_ZOOM) toast('Zoom in closer to see this topo map');
     }
@@ -379,6 +644,7 @@
   }
 
   async function loadAtlases() {
+    const indexes = loadIndexes();
     try {
       const j = await fetch(ATLAS_INDEX).then(r => r.json());
       for (const f of j.features) {
@@ -398,73 +664,44 @@
     } catch (e) {
       toast('Could not load the atlas index (Leventhal Center)');
     }
+    await indexes;
     refresh();
     restoreStackFromHash();
   }
 
-  function addTopoFeature(f) {
-    const a = f.attributes;
-    const year = a.DateCurrent || a.Year;
-    const key = `topo-${a.Map_Name}-${year}-${a.Map_Scale}`;
-    const id = 'topo-' + a.OBJECTID;
-    // Many sheets are reprints of the same edition — keep one per name/year/scale.
-    for (const e of catalog.values()) if (e.key === key) return e;
-    const ring = f.geometry && f.geometry.rings && f.geometry.rings[0];
-    if (!ring) return null;
-    const b = L.latLngBounds(ring.map(([x, y]) => [y, x]));
-    const e = {
-      id, key, oid: a.OBJECTID, kind: 'topo', year, scale: a.Map_Scale,
-      title: `${a.Map_Name}, MA`, sub: `USGS 1:${Number(a.Map_Scale).toLocaleString()}`,
-      bounds: b, geometry: { type: 'Polygon', coordinates: [ring] },
-    };
-    catalog.set(id, e);
-    return e;
-  }
-
-  async function topoQuery(params) {
-    const body = new URLSearchParams({
-      outFields: 'OBJECTID,Map_Name,DateCurrent,Year,Map_Scale', returnGeometry: 'true', outSR: '4326', f: 'json', ...params,
-    });
-    // The Esri server sometimes times out (504, which also lacks CORS headers) — retry a few times.
-    let lastErr;
-    for (let attempt = 0; attempt < 3; attempt++) {
-      try {
-        const r = await fetch(TOPO_SERVICE + '/query?' + body.toString());
-        const j = await r.json();
-        if (j.error) throw new Error(j.error.message);
-        return j.features || [];
-      } catch (e) {
-        lastErr = e;
-        await new Promise(res => setTimeout(res, 1500 * (attempt + 1)));
+  // Static indexes built by tools/build-indexes.ps1 (every MA USGS topo edition; Harvard's georeferenced maps).
+  async function loadIndexes() {
+    const get = u => fetch(u).then(r => { if (!r.ok) throw new Error(r.status); return r.json(); });
+    const [topos, harvard] = await Promise.allSettled([get('data/usgs-topos-ma.json?v=4'), get('data/harvard-ma.json?v=4')]);
+    if (topos.status === 'fulfilled') {
+      for (const t of topos.value) {
+        const [w, s, e, n] = t.b;
+        catalog.set('topo-' + t.id, {
+          id: 'topo-' + t.id, oid: t.id, kind: 'topo', year: t.y, scale: t.s,
+          title: `${t.n}, MA`, sub: `USGS 1:${Number(t.s).toLocaleString()}`,
+          bounds: L.latLngBounds([s, w], [n, e]),
+          geometry: { type: 'Polygon', coordinates: [[[w, s], [e, s], [e, n], [w, n], [w, s]]] },
+        });
       }
-    }
-    throw lastErr;
+    } else toast('Could not load the USGS topo list');
+    if (harvard.status === 'fulfilled') {
+      for (const h of harvard.value) {
+        const [w, s, e, n] = h.b;
+        // "Concord, Massachusetts, 1830" -> "Concord" (the year has its own column)
+        let title = h.t.replace(/,\s*Massachusetts\b/, '');
+        if (/^\s*[,(]/.test(title)) title = h.t;
+        const noYear = title.replace(new RegExp(`,?\\s*(ca\\.\\s*)?${h.y}\\b`), '').trim();
+        if (noYear && !/^[,(]/.test(noYear)) title = noYear;
+        const plates = h.p.map(([url, pw, ps, pe, pn]) => ({ url, bounds: L.latLngBounds([ps, pw], [pn, pe]) }));
+        catalog.set('hv-' + h.id.replace(/^harvard-/, ''), {
+          id: 'hv-' + h.id.replace(/^harvard-/, ''), kind: 'harvard', year: h.y,
+          title, sub: 'Harvard Map Collection',
+          link: h.l, plates, bounds: L.latLngBounds([s, w], [n, e]),
+          geometry: { type: 'Polygon', coordinates: [[[w, s], [e, s], [e, n], [w, n], [w, s]]] },
+        });
+      }
+    } else toast('Could not load the Harvard map list');
   }
-
-  async function searchTopos(force) {
-    if (topoSearching || map.getZoom() < TOPO_MIN_ZOOM) return;
-    const c = map.getCenter();
-    if (!MA_BOUNDS.contains(c)) return;
-    if (!force && topoCovered.some(b => b.contains(c))) return;
-    topoSearching = true; refresh();
-    try {
-      const feats = await topoQuery({
-        geometry: JSON.stringify({ x: c.lng, y: c.lat, spatialReference: { wkid: 4326 } }),
-        geometryType: 'esriGeometryPoint', spatialRel: 'esriSpatialRelIntersects', inSR: '4326',
-      });
-      let cover = null;
-      feats.forEach(f => {
-        const e = addTopoFeature(f);
-        if (e && e.scale <= 31680) cover = cover ? cover.extend(e.bounds) : L.latLngBounds(e.bounds.getSouthWest(), e.bounds.getNorthEast());
-      });
-      topoCovered.push(cover || L.latLngBounds(c, c).pad(0.02));
-    } catch (e) {
-      toast('USGS topo search failed — try again in a moment');
-    }
-    topoSearching = false;
-    refresh();
-  }
-
   // ---------- Rendering: maps list ----------
   function visibleEntries() {
     const view = map.getBounds();
@@ -473,7 +710,7 @@
     for (const e of catalog.values()) {
       if (e.year != null && (e.year < yearLo || e.year > yearHi)) continue;
       if (!e.bounds.intersects(view)) continue;
-      if (!e.statewide && e.kind === 'topo' && z < TOPO_MIN_ZOOM) continue;
+      if ((e.kind === 'topo' || e.kind === 'harvard') && z < TOPO_MIN_ZOOM) continue;
       out.push(e);
     }
     return out;
@@ -482,37 +719,34 @@
   function renderMaps() {
     const z = map.getZoom();
     const list = visibleEntries();
-    const groups = { macris: [], atlas: [], topo: [], aerial: [], terrain: [] };
+    const groups = { hotspot: [], macris: [], atlas: [], harvard: [], topoera: [], topo: [], aerial: [], terrain: [] };
     list.forEach(e => groups[e.kind].push(e));
     groups.atlas.sort((a, b) => (a.year || 0) - (b.year || 0));
+    groups.harvard.sort((a, b) => a.year - b.year || a.title.localeCompare(b.title));
     groups.topo.sort((a, b) => (a.year - b.year) || (a.scale - b.scale));
     groups.aerial.sort((a, b) => a.year - b.year);
 
     let hint = '';
     if (!MA_BOUNDS.intersects(map.getBounds())) hint = 'Pan back to Massachusetts.';
-    else if (z < TOPO_MIN_ZOOM) hint = 'Search for a town or zoom in to find old atlases and USGS topo maps for that area.';
+    else if (z < TOPO_MIN_ZOOM) hint = 'Search for a town or zoom in to list its old town maps, atlases and USGS topo sheets.';
     $('#maps-hint').textContent = hint;
 
     const html = [];
-    for (const kind of ['macris', 'atlas', 'topo', 'aerial', 'terrain']) {
+    for (const kind of ['hotspot', 'macris', ...KIND_ORDER]) {
       const items = groups[kind];
-      let extra = '';
+      const extra = '';
+      if (kind === 'hotspot') { if (items.length) html.push(hotGroupHtml(items[0])); continue; }
       if (kind === 'macris') {
         if (!items.length) continue;
         html.push(macrisGroupHtml(items[0]));
         continue;
       }
-      if (kind === 'topo') {
-        if (z < TOPO_MIN_ZOOM) continue;
-        extra = topoSearching ? '<span>searching USGS…</span>' : '<button class="ghost" data-act="topo-search">Search here</button>';
-      }
       if (kind === 'atlas' && !items.length) {
         if (z >= TOPO_MIN_ZOOM) html.push(`<div class="group"><h4>${KIND_LABEL.atlas}</h4><p class="empty">No georeferenced atlas covers this view yet. Atlases exist mostly for eastern MA cities and towns.</p></div>`);
         continue;
       }
-      if (!items.length && kind !== 'topo') continue;
+      if (!items.length) continue;
       html.push(`<div class="group"><h4>${KIND_LABEL[kind]} <small>${items.length || ''}</small> ${extra}</h4>`);
-      if (kind === 'topo' && !items.length && !topoSearching) html.push('<p class="empty">No topo maps found here yet — try “Search here”.</p>');
       for (const e of items) {
         const on = inStack(e.id) >= 0;
         html.push(`<div class="item ${on ? 'on' : ''}" data-id="${esc(e.id)}">
@@ -545,7 +779,30 @@
       </div>` : ''}</div>`;
   }
 
+  function hotGroupHtml(e) {
+    const on = inStack(e.id) >= 0;
+    const cats = HOT_CATS.map(c => `<label><input type="checkbox" data-hot-cat="${c.id}" ${hotFilter.cats.has(c.id) ? 'checked' : ''}><i style="background:${c.color}"></i>${c.label}</label>`).join('');
+    const land = [...HOT_LAND, HOT_LAND_OTHER].map(l => `<span><i class="sq" style="background:rgba(${l.color},.45);border-color:rgb(${l.color})"></i>${l.label}</span>`).join('');
+    return `<div class="group"><h4>Where to detect</h4>
+      <div class="item ${on ? 'on' : ''}" data-id="${e.id}">
+        <span class="swatch k-hotspot"></span>
+        <span class="t">${esc(e.title)}<small>${esc(e.sub)}</small></span>
+        <span class="add">${on ? '✓' : '+'}</span></div>
+      ${on ? `<div class="mhc-panel hot-panel">
+        <label class="hot-row"><input type="checkbox" data-hot="battle" ${hotFilter.battle ? 'checked' : ''}><i class="bf"></i>Revolutionary War battlefields (National Park Service)</label>
+        <div class="hot-cats">${cats}</div>
+        <label class="hot-row"><input type="checkbox" data-hot="pre1900" ${hotFilter.pre1900 ? 'checked' : ''}> Only places built before 1900</label>
+        <label class="hot-row"><input type="checkbox" data-hot="land" ${hotFilter.land ? 'checked' : ''}> Shade public &amp; protected land</label>
+        ${hotFilter.land ? `<div class="mhc-legend">${land}</div>` : ''}
+        <p class="hint">A hollow dashed ring means the building is gone. Click anywhere on the map to see which battlefield it's in and who owns the land.
+          Burial grounds are left out on purpose: disturbing graves is a crime.</p>
+        <p class="hot-warn"><b>Check before you swing.</b> Much of Lexington, Concord, Bunker Hill and Dorchester Heights is National Park land, where detecting is a federal crime.
+          State land needs permits, and private land needs the owner's OK.</p>
+      </div>` : ''}</div>`;
+  }
+
   function macrisLayer() { const i = inStack('macris'); return i >= 0 ? stack[i].layer : null; }
+  function hotLayer() { const i = inStack('hotspots'); return i >= 0 ? stack[i].layer : null; }
 
   function renderTimeline(list) {
     const span = YEAR_MAX - YEAR_MIN;
@@ -583,7 +840,7 @@
     document.querySelectorAll('#stack-list li[data-id]').forEach(li => {
       const it = stack[inStack(li.dataset.id)]; if (!it) return;
       let s = '';
-      if (it.entry.kind === 'topo' || it.entry.kind === 'macris') s = it.layer.status;
+      if (['topo', 'topoera', 'harvard', 'macris', 'hotspot'].includes(it.entry.kind)) s = it.layer.status;
       else if (it.entry.kind === 'atlas' && z < ATLAS_MIN_ZOOM) s = 'Zoom in to see this atlas';
       else if (!it.entry.bounds.intersects(map.getBounds())) s = 'Outside the current view';
       li.querySelector('[data-status]').textContent = s;
@@ -599,12 +856,18 @@
   }));
 
   $('#maps-list').addEventListener('click', ev => {
-    if (ev.target.closest('[data-act="topo-search"]')) { searchTopos(true); return; }
     const el = ev.target.closest('.item'); if (!el) return;
     toggleEntry(catalog.get(el.dataset.id));
   });
   $('#maps-list').addEventListener('change', ev => {
     const t = ev.target;
+    if (t.dataset.hotCat || t.dataset.hot) {
+      if (t.dataset.hotCat) t.checked ? hotFilter.cats.add(t.dataset.hotCat) : hotFilter.cats.delete(t.dataset.hotCat);
+      else hotFilter[t.dataset.hot] = t.checked;
+      const hl = hotLayer(); if (hl) hl.applyFilter();
+      if (t.dataset.hot === 'land') renderMaps();
+      return;
+    }
     if (t.dataset.mhcType) t.checked ? macrisFilter.types.add(t.dataset.mhcType) : macrisFilter.types.delete(t.dataset.mhcType);
     else if (t.id === 'mhc-demolished') macrisFilter.demolishedOnly = t.checked;
     else return;
@@ -627,7 +890,7 @@
     yearLo = lo; yearHi = hi;
     $('#year-out').textContent = `${lo} – ${hi}`;
     renderMaps();
-    const ml = macrisLayer(); if (ml) ml.applyFilter();
+    const ml = macrisLayer(); if (ml) ml.applyFilter(); const hl = hotLayer(); if (hl) hl.applyFilter();
   }
   $('#year-min').addEventListener('input', onYears);
   $('#year-max').addEventListener('input', onYears);
@@ -674,10 +937,10 @@
     if (!A || !B) return toast('Pick two maps first');
     if (aId === bId) return toast('Pick two different maps');
     cmp = null;
-    [...stack].forEach(s => { if (![aId, bId, 'macris'].includes(s.entry.id)) removeFromStack(s.entry.id); });
+    [...stack].forEach(s => { if (![aId, bId, 'macris', 'hotspots'].includes(s.entry.id)) removeFromStack(s.entry.id); });
     addToStack(A, { silent: true });
     addToStack(B, { silent: true });
-    const rank = id => (id === 'macris' ? 0 : id === bId ? 1 : 2);   // MACRIS dots stay on top, then B, then A
+    const rank = id => (id === 'macris' || id === 'hotspots' ? 0 : id === bId ? 1 : 2);   // site dots stay on top, then B, then A
     stack.sort((x, y) => rank(x.entry.id) - rank(y.entry.id));
     stack.forEach(s => { s.visible = true; });
     cmp = { a: aId, b: bId, v, mode };
@@ -686,7 +949,7 @@
     swipeOn = mode === 'swipe'; $('#swipe-toggle').checked = swipeOn;
     applyOrder(); applyCompare(); refresh();
     const z = map.getZoom();
-    const need = e => (e.kind === 'atlas' ? ATLAS_MIN_ZOOM : e.kind === 'topo' ? TOPO_MIN_ZOOM : 0);
+    const need = e => (e.kind === 'atlas' ? ATLAS_MIN_ZOOM : e.kind === 'topo' ? TOPO_MIN_ZOOM : e.minZoom || (e.kind === 'harvard' ? 11 : 0));
     if (z < Math.max(need(A), need(B))) toast('Zoom in closer to see both maps');
     else if (![A, B].every(e => e.bounds.intersects(map.getBounds()))) toast('One of these maps is outside the current view');
   }
@@ -735,11 +998,11 @@
     const selA = $('#cmp-a'), selB = $('#cmp-b');
     // Keep a map the person picked (or is comparing); otherwise re-suggest for the new view.
     const keepA = (cmp && cmp.a) || (selA.dataset.picked && selA.value), keepB = (cmp && cmp.b) || (selB.dataset.picked && selB.value);
-    const list = visibleEntries().filter(e => e.kind !== 'macris');
+    const list = visibleEntries().filter(e => e.kind !== 'macris' && e.kind !== 'hotspot');
     [keepA, keepB].forEach(id => { const e = id && catalog.get(id); if (e && !list.includes(e)) list.push(e); });
     list.sort((x, y) => (x.year ?? 9999) - (y.year ?? 9999) || entryLabel(x).localeCompare(entryLabel(y)));
     const opts = ['<option value="">Choose a map…</option>'];
-    for (const kind of ['atlas', 'topo', 'aerial', 'terrain']) {
+    for (const kind of KIND_ORDER) {
       const items = list.filter(e => e.kind === kind); if (!items.length) continue;
       opts.push(`<optgroup label="${esc(KIND_LABEL[kind])}">` + items.map(e =>
         `<option value="${esc(e.id)}">${esc(entryLabel(e))}${e.kind === 'topo' ? ' (' + esc(e.sub) + ')' : ''}</option>`).join('') + '</optgroup>');
@@ -902,10 +1165,6 @@
   }
   async function restoreStackFromHash() {
     const h = bootHash; if (!h || !h.ids.length) return;
-    const topoIds = h.ids.filter(id => id.startsWith('topo-') && !catalog.has(id)).map(id => parseInt(id.slice(5), 10)).filter(n => !isNaN(n));
-    if (topoIds.length) {
-      try { (await topoQuery({ where: `OBJECTID IN (${topoIds.join(',')})` })).forEach(addTopoFeature); } catch { /* ignore */ }
-    }
     h.ids.forEach(id => { const e = catalog.get(id); if (e) addToStack(e, { silent: true }); });
     restoring = false;
     if (h.cmp && catalog.has(h.cmp.a) && catalog.has(h.cmp.b)) {
@@ -917,7 +1176,7 @@
 
   // ---------- Boot ----------
   if (bootHash) map.setView([bootHash.lat, bootHash.lng], bootHash.z); else map.fitBounds(MA_BOUNDS);
-  map.on('moveend', () => { refresh(); searchTopos(false); });
+  map.on('moveend', refresh);
   window.addEventListener('hashchange', () => {
     const n = readHash(); if (!n) return;
     const c = map.getCenter();
@@ -927,5 +1186,4 @@
   renderSites();
   refresh();
   loadAtlases();
-  searchTopos(false);
 })();

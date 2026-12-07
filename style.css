@@ -96,6 +96,7 @@ button:disabled { opacity: .5; cursor: default; }
 .k-atlas { background: var(--atlas); } .k-topo { background: var(--topo); }
 .k-aerial { background: var(--aerial); } .k-terrain { background: var(--terrain); }
 .k-macris { background: #6b4f9a; }
+.k-harvard { background: #a3366b; } .k-topoera { background: #6d5410; }
 
 /* MHC inventory controls + popup */
 .mhc-panel { margin: 4px 0 6px 14px; font-size: 12.5px; }
@@ -203,3 +204,24 @@ button:disabled { opacity: .5; cursor: default; }
   #sidebar { width: 100%; height: 48%; border-right: none; border-top: 1px solid var(--line); }
   #map { height: 52%; }
 }
+
+/* High-detection areas */
+.k-hotspot { background: #b3261e; }
+.hot-panel label { display: flex; align-items: center; gap: 6px; }
+.hot-panel i { display: inline-block; width: 11px; height: 11px; border-radius: 50%; border: 1.5px solid #1b1b1b; flex: none; }
+.hot-panel i.bf { border-radius: 2px; border: 2px dashed #b3261e; background: rgba(179, 38, 30, .16); }
+.hot-panel i.sq { border-radius: 2px; border-width: 1.5px; border-style: solid; }
+.hot-row { margin: 4px 0; }
+.hot-cats { display: grid; gap: 3px; margin: 6px 0 6px 2px; }
+.hot-panel .mhc-legend { flex-direction: column; gap: 3px; margin: 2px 0 8px 22px; }
+.hot-panel .mhc-legend i { margin-right: 6px; box-shadow: none; }
+.hot-warn { background: #fdecea; border-left: 3px solid #b3261e; padding: 7px 9px; border-radius: 4px; font-size: 12px; line-height: 1.4; margin: 6px 0; }
+.hot-why { font-size: 12.5px; max-width: 280px; }
+.hot-why p { margin: 6px 0; }
+.hot-tag { display: inline-block; color: #fff; font-size: 11px; font-weight: 600; border-radius: 4px; padding: 1px 6px; margin: 0 4px 3px 0; }
+.hot-legal { color: #8e1b14; margin-top: 6px; }
+.hot-battle { margin-bottom: 8px; }
+.hot-battle small, .hot-land small { display: block; color: #7a6f60; }
+.hot-land { border-left: 4px solid #bbb; padding: 4px 8px; margin: 4px 0; }
+.hot-land span { display: block; margin-top: 3px; }
+.hot-land.ok { border-color: #2e7d32; }
