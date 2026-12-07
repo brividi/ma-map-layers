@@ -62,6 +62,7 @@
   const topoCovered = [];             // bounds already searched for topos
   let topoSearching = false;
   let swipeOn = false, swipeX = 0.5;
+  let cmp = null;                     // compare mode: { a, b, v (0-1), mode: 'fade' | 'swipe' } — A underneath, B on top
 
   // ---------- Helpers ----------
   const $ = s => document.querySelector(s);
@@ -321,6 +322,7 @@
     map.removeLayer(it.layer);
     const p = map.getPane(it.pane); if (p) p.remove();
     stack.splice(i, 1);
+    if (cmp && (id === cmp.a || id === cmp.b)) { cmp = null; cmpBar.hidden = true; }
     applyOrder(); refresh();
   }
 
@@ -341,7 +343,7 @@
   swipeBar.style.display = 'none';
   function updateSwipe() {
     stack.forEach(it => { const p = map.getPane(it.pane); if (p) p.style.clip = ''; });
-    const top = stack.find(s => s.visible);
+    const top = (cmp && cmpItem('b')) || stack.find(s => s.visible);
     if (!swipeOn || !top) { swipeBar.style.display = 'none'; return; }
     const size = map.getSize();
     const nw = map.containerPointToLayerPoint([0, 0]);
@@ -359,9 +361,10 @@
     const move = e => {
       const r = map.getContainer().getBoundingClientRect();
       swipeX = Math.min(0.98, Math.max(0.02, (e.clientX - r.left) / r.width));
+      if (cmp && cmp.mode === 'swipe') { cmp.v = swipeX; $('#cmp-slider').value = Math.round(swipeX * 100); }
       updateSwipe();
     };
-    const up = () => { swipeBar.removeEventListener('pointermove', move); swipeBar.removeEventListener('pointerup', up); map.dragging.enable(); };
+    const up = () => { swipeBar.removeEventListener('pointermove', move); swipeBar.removeEventListener('pointerup', up); map.dragging.enable(); writeHash(); };
     swipeBar.addEventListener('pointermove', move);
     swipeBar.addEventListener('pointerup', up);
   });
@@ -587,7 +590,7 @@
     });
   }
 
-  function refresh() { renderMaps(); renderStack(); writeHash(); }
+  function refresh() { renderMaps(); renderStack(); renderCompareOptions(); writeHash(); }
 
   // ---------- Sidebar events ----------
   document.querySelectorAll('.tabs button').forEach(b => b.addEventListener('click', () => {
@@ -645,10 +648,119 @@
     if (ev.target.dataset.act !== 'opacity') return;
     const it = stack[inStack(ev.target.closest('li').dataset.id)];
     it.opacity = ev.target.value / 100; it.layer.setOpacity(it.opacity);
+    if (cmp && cmp.mode === 'fade' && it.entry.id === cmp.b) { cmp.v = it.opacity; $('#cmp-slider').value = Math.round(it.opacity * 100); }
   });
   $('#clear-stack').addEventListener('click', () => { [...stack].forEach(s => removeFromStack(s.entry.id)); });
   $('#labels-toggle').addEventListener('change', e => e.target.checked ? labelsLayer.addTo(map) : map.removeLayer(labelsLayer));
-  $('#swipe-toggle').addEventListener('change', e => { swipeOn = e.target.checked; updateSwipe(); });
+  $('#swipe-toggle').addEventListener('change', e => {
+    swipeOn = e.target.checked;
+    if (cmp) { cmp.mode = swipeOn ? 'swipe' : 'fade'; applyCompare(); writeHash(); } else updateSwipe();
+  });
+
+  // ---------- Compare two maps ----------
+  const cmpBar = L.DomUtil.create('div', 'cmp-bar', map.getContainer());
+  cmpBar.hidden = true;
+  cmpBar.innerHTML = `<span class="cmp-name" data-side="a"></span>
+    <input type="range" min="0" max="100" value="50" id="cmp-slider" aria-label="Blend between map A and map B">
+    <span class="cmp-name" data-side="b"></span>
+    <div class="cmp-btns"><button data-cmp="mode" class="ghost"></button><button data-cmp="swap" class="ghost" title="Swap the two maps">⇄ Swap</button><button data-cmp="close" class="ghost" title="Stop comparing">✕</button></div>`;
+  L.DomEvent.disableClickPropagation(cmpBar);
+  L.DomEvent.disableScrollPropagation(cmpBar);
+
+  function cmpItem(side) { const i = cmp ? inStack(cmp[side]) : -1; return i >= 0 ? stack[i] : null; }
+
+  function startCompare(aId, bId, v = 0.5, mode = 'fade') {
+    const A = catalog.get(aId), B = catalog.get(bId);
+    if (!A || !B) return toast('Pick two maps first');
+    if (aId === bId) return toast('Pick two different maps');
+    cmp = null;
+    [...stack].forEach(s => { if (![aId, bId, 'macris'].includes(s.entry.id)) removeFromStack(s.entry.id); });
+    addToStack(A, { silent: true });
+    addToStack(B, { silent: true });
+    const rank = id => (id === 'macris' ? 0 : id === bId ? 1 : 2);   // MACRIS dots stay on top, then B, then A
+    stack.sort((x, y) => rank(x.entry.id) - rank(y.entry.id));
+    stack.forEach(s => { s.visible = true; });
+    cmp = { a: aId, b: bId, v, mode };
+    $('#cmp-a').dataset.picked = $('#cmp-b').dataset.picked = '1';
+    const a = cmpItem('a'); a.opacity = 1; a.layer.setOpacity(1);
+    swipeOn = mode === 'swipe'; $('#swipe-toggle').checked = swipeOn;
+    applyOrder(); applyCompare(); refresh();
+    const z = map.getZoom();
+    const need = e => (e.kind === 'atlas' ? ATLAS_MIN_ZOOM : e.kind === 'topo' ? TOPO_MIN_ZOOM : 0);
+    if (z < Math.max(need(A), need(B))) toast('Zoom in closer to see both maps');
+    else if (![A, B].every(e => e.bounds.intersects(map.getBounds()))) toast('One of these maps is outside the current view');
+  }
+
+  function applyCompare() {
+    const A = cmpItem('a'), B = cmpItem('b');
+    if (!cmp || !A || !B) { cmpBar.hidden = true; updateSwipe(); return; }
+    if (cmp.mode === 'fade') { B.opacity = cmp.v; B.layer.setOpacity(cmp.v); }
+    else { B.opacity = 1; B.layer.setOpacity(1); swipeX = Math.min(0.98, Math.max(0.02, cmp.v)); }
+    cmpBar.hidden = false;
+    cmpBar.querySelector('[data-side=a]').textContent = entryLabel(A.entry);
+    cmpBar.querySelector('[data-side=b]').textContent = entryLabel(B.entry);
+    cmpBar.querySelector('[data-side=a]').title = entryLabel(A.entry);
+    cmpBar.querySelector('[data-side=b]').title = entryLabel(B.entry);
+    $('#cmp-slider').value = Math.round(cmp.v * 100);
+    cmpBar.querySelector('[data-cmp=mode]').textContent = cmp.mode === 'fade' ? 'Swipe' : 'Fade';
+    cmpBar.querySelector('[data-cmp=mode]').title = cmp.mode === 'fade' ? 'Switch to a side-by-side swipe' : 'Switch to fading one map into the other';
+    const r = document.querySelector(`#stack-list li[data-id="${CSS.escape(cmp.b)}"] input[data-act=opacity]`);
+    if (r) r.value = Math.round(B.opacity * 100);
+    updateSwipe();
+  }
+
+  function endCompare() {
+    cmp = null; cmpBar.hidden = true;
+    swipeOn = false; $('#swipe-toggle').checked = false;
+    applyOrder(); refresh();
+  }
+
+  $('#cmp-slider').addEventListener('input', e => { if (!cmp) return; cmp.v = e.target.value / 100; applyCompare(); });
+  $('#cmp-slider').addEventListener('change', () => writeHash());
+  cmpBar.addEventListener('click', e => {
+    const b = e.target.closest('[data-cmp]'); if (!b || !cmp) return;
+    const act = b.dataset.cmp;
+    if (act === 'close') return endCompare();
+    if (act === 'swap') { startCompare(cmp.b, cmp.a, cmp.mode === 'fade' ? 1 - cmp.v : cmp.v, cmp.mode); $('#cmp-a').value = cmp.a; $('#cmp-b').value = cmp.b; return; }
+    if (act === 'mode') {
+      cmp.mode = cmp.mode === 'fade' ? 'swipe' : 'fade';
+      cmp.v = 0.5;
+      swipeOn = cmp.mode === 'swipe'; $('#swipe-toggle').checked = swipeOn;
+      applyCompare(); writeHash();
+    }
+  });
+
+  // Compare tab: Map A / Map B pickers, filled with the maps that cover the current view.
+  function renderCompareOptions() {
+    const selA = $('#cmp-a'), selB = $('#cmp-b');
+    // Keep a map the person picked (or is comparing); otherwise re-suggest for the new view.
+    const keepA = (cmp && cmp.a) || (selA.dataset.picked && selA.value), keepB = (cmp && cmp.b) || (selB.dataset.picked && selB.value);
+    const list = visibleEntries().filter(e => e.kind !== 'macris');
+    [keepA, keepB].forEach(id => { const e = id && catalog.get(id); if (e && !list.includes(e)) list.push(e); });
+    list.sort((x, y) => (x.year ?? 9999) - (y.year ?? 9999) || entryLabel(x).localeCompare(entryLabel(y)));
+    const opts = ['<option value="">Choose a map…</option>'];
+    for (const kind of ['atlas', 'topo', 'aerial', 'terrain']) {
+      const items = list.filter(e => e.kind === kind); if (!items.length) continue;
+      opts.push(`<optgroup label="${esc(KIND_LABEL[kind])}">` + items.map(e =>
+        `<option value="${esc(e.id)}">${esc(entryLabel(e))}${e.kind === 'topo' ? ' (' + esc(e.sub) + ')' : ''}</option>`).join('') + '</optgroup>');
+    }
+    const html = opts.join('');
+    selA.innerHTML = html; selB.innerHTML = html;
+    // Suggest a pair: the oldest atlas/topo here underneath, the newest aerial photo on top.
+    const old = list.find(e => e.kind === 'atlas' || e.kind === 'topo') || list.find(e => e.kind === 'aerial');
+    const recent = list.filter(e => e.kind === 'aerial').pop();
+    selA.value = keepA && list.some(e => e.id === keepA) ? keepA : (old ? old.id : '');
+    selB.value = keepB && list.some(e => e.id === keepB) ? keepB : (recent ? recent.id : '');
+    const z = map.getZoom();
+    $('#cmp-empty').textContent = z < TOPO_MIN_ZOOM ? 'Zoom in to a town to see its old atlases and topo maps here — for now only statewide maps are listed.' : '';
+  }
+  ['#cmp-a', '#cmp-b'].forEach(s => $(s).addEventListener('change', e => { e.target.dataset.picked = e.target.value ? '1' : ''; }));
+  $('#cmp-go').addEventListener('click', () => startCompare($('#cmp-a').value, $('#cmp-b').value));
+  $('#cmp-swap-sel').addEventListener('click', () => {
+    const a = $('#cmp-a').value; $('#cmp-a').value = $('#cmp-b').value; $('#cmp-b').value = a;
+    $('#cmp-a').dataset.picked = $('#cmp-b').dataset.picked = '1';
+    if (cmp) startCompare($('#cmp-a').value, $('#cmp-b').value, cmp.mode === 'fade' ? 1 - cmp.v : cmp.v, cmp.mode);
+  });
 
   // ---------- Search (OpenStreetMap Nominatim, limited to MA) ----------
   $('#search').addEventListener('submit', async ev => {
@@ -777,13 +889,16 @@
     if (restoring) return;
     const c = map.getCenter();
     const ids = stack.map(s => s.entry.id).reverse().join(',');
-    history.replaceState(null, '', `#${map.getZoom()}/${c.lat.toFixed(5)}/${c.lng.toFixed(5)}${ids ? '/' + ids : ''}`);
+    const cmpPart = cmp && cmpItem('a') && cmpItem('b') ? `/${cmp.mode === 'swipe' ? 's' : 'f'}${Math.round(cmp.v * 100)},${cmp.a},${cmp.b}` : '';
+    history.replaceState(null, '', `#${map.getZoom()}/${c.lat.toFixed(5)}/${c.lng.toFixed(5)}${ids ? '/' + ids : ''}${ids ? cmpPart : ''}`);
   }
+  // #zoom/lat/lng[/layer,layer,...][/f50,mapA,mapB]  (f = fade, s = swipe; number = slider %)
   function readHash() { // hoisted: used before writeHash's state is set up
-
-    const [z, lat, lng, ids] = location.hash.slice(1).split('/');
+    const [z, lat, lng, ids, cmpPart] = location.hash.slice(1).split('/');
     if (!z || isNaN(+z) || isNaN(+lat) || isNaN(+lng)) return null;
-    return { z: +z, lat: +lat, lng: +lng, ids: ids ? ids.split(',') : [] };
+    const m = /^([fs])(\d{1,3}),([^,]+),([^,]+)$/.exec(cmpPart || '');
+    const cmpH = m ? { mode: m[1] === 's' ? 'swipe' : 'fade', v: Math.min(100, +m[2]) / 100, a: m[3], b: m[4] } : null;
+    return { z: +z, lat: +lat, lng: +lng, ids: ids ? ids.split(',') : [], cmp: cmpH };
   }
   async function restoreStackFromHash() {
     const h = bootHash; if (!h || !h.ids.length) return;
@@ -792,7 +907,12 @@
       try { (await topoQuery({ where: `OBJECTID IN (${topoIds.join(',')})` })).forEach(addTopoFeature); } catch { /* ignore */ }
     }
     h.ids.forEach(id => { const e = catalog.get(id); if (e) addToStack(e, { silent: true }); });
-    restoring = false; refresh();
+    restoring = false;
+    if (h.cmp && catalog.has(h.cmp.a) && catalog.has(h.cmp.b)) {
+      startCompare(h.cmp.a, h.cmp.b, h.cmp.v, h.cmp.mode);
+      $('#cmp-a').value = h.cmp.a; $('#cmp-b').value = h.cmp.b;
+    }
+    refresh();
   }
 
   // ---------- Boot ----------

@@ -21,6 +21,7 @@
 
     <nav class="tabs">
       <button data-tab="maps" class="active">Maps here</button>
+      <button data-tab="compare">Compare</button>
       <button data-tab="stack">Stack <span id="stack-count">0</span></button>
       <button data-tab="sites">My sites <span id="site-count">0</span></button>
       <button data-tab="about">About</button>
@@ -37,6 +38,23 @@
       </div>
       <p id="maps-hint" class="hint"></p>
       <div id="maps-list"></div>
+    </section>
+
+    <section id="tab-compare" class="tab">
+      <p class="hint">Pick two maps of this area from different years, then slide between them to see what changed.</p>
+      <label class="field">Map A, shown underneath
+        <select id="cmp-a"></select>
+      </label>
+      <label class="field">Map B, fades in on top
+        <select id="cmp-b"></select>
+      </label>
+      <div class="row">
+        <button id="cmp-go">Compare these</button>
+        <button id="cmp-swap-sel" class="ghost">⇅ Swap A and B</button>
+      </div>
+      <p id="cmp-empty" class="hint"></p>
+      <p class="hint">A blend slider appears at the bottom of the map: slide left for Map A, right for Map B, or switch to Swipe to wipe between them side by side.
+        Good pairs: an old atlas or topo over the newest aerial photo, or a topo over the LiDAR terrain to match old house sites to bumps in the ground.</p>
     </section>
 
     <section id="tab-stack" class="tab">
