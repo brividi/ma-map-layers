@@ -1,4 +1,4 @@
-[
+window.MA_HARVARD = [
 {"id":"harvard-matwn-3764-b6-1725-b6-1835","t":"Boston, Massachusetts, 1725","y":1725,"l":"https://hgl.harvard.edu/catalog/harvard-matwn-3764-b6-1725-b6-1835","b":[-71.0901,42.3375,-71.0309,42.3767],"p":[["https://hgl.harvard.edu/data/public/MATWN_3764_B6_1725_B6_1835.tif",-71.0901,42.3375,-71.0309,42.3767]]},
 {"id":"harvard-g1106-p5-e5-1773","t":"Atlantic Coast, New England, ca. 1773","y":1773,"l":"https://hgl.harvard.edu/catalog/harvard-g1106-p5-e5-1773","b":[-71.1823,41.5353,-69.7877,44.0199],"p":[["https://hgl.harvard.edu/data/public/G1106_P5_E5_1773.tif",-71.1823,41.5353,-69.7877,44.0199]]},
 {"id":"harvard-matwn-3764-b6s3-1775-p3-1793-1","t":"Battle of Bunker Hill, 1775, Charlestown, Boston, Massachusetts,","y":1775,"l":"https://hgl.harvard.edu/catalog/harvard-matwn-3764-b6s3-1775-p3-1793-1","b":[-71.086,42.3597,-71.0265,42.3947],"p":[["https://hgl.harvard.edu/data/public/MATWN_3764_B6S3_1775_P3_1793_1.tif",-71.086,42.3597,-71.0265,42.3947]]},
@@ -206,4 +206,4 @@
 {"id":"harvard-g3764-c32-1967-f6","t":"Carlisle, Massachusetts, 1967","y":1967,"l":"https://hgl.harvard.edu/catalog/harvard-g3764-c32-1967-f6","b":[-71.4079,42.4959,-71.295,42.587],"p":[["https://hgl.harvard.edu/data/public/G3764_C32_1967_F6.tif",-71.4079,42.4959,-71.295,42.587]]},
 {"id":"harvard-madrg-l42072c3","t":"Winsor Dam, Massachusetts, 1967 (USGS 7.5 Minute Quadrangle DRG)","y":1967,"l":"https://hgl.harvard.edu/catalog/harvard-madrg-l42072c3","b":[-72.3908,42.2308,-72.2339,42.3856],"p":[["https://hgl.harvard.edu/data/public/MADRG_L42072C3.tif",-72.3908,42.2308,-72.2339,42.3856]]},
 {"id":"harvard-g3764-b4-1969-p5","t":"Bellingham, Massachusetts, 1969","y":1969,"l":"https://hgl.harvard.edu/catalog/harvard-g3764-b4-1969-p5","b":[-71.5578,41.9932,-71.3765,42.1529],"p":[["https://hgl.harvard.edu/data/public/G3764_B4_1969_P5.tif",-71.5578,41.9932,-71.3765,42.1529]]}
-]
+];

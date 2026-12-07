@@ -1,17 +1,17 @@
 # Rebuilds the static map indexes in data/. Run from the project folder:
 #   powershell -ExecutionPolicy Bypass -File tools\build-indexes.ps1
 # Needs git and internet access. Writes:
-#   data/usgs-topos-ma.json   every USGS historical topo sheet for Massachusetts (Esri HTMC service)
-#   data/harvard-ma.json      Harvard Map Collection georeferenced historic maps of Massachusetts (public COGs)
+#   data/usgs-topos-ma.js     every USGS historical topo sheet for Massachusetts (Esri HTMC service)
+#   data/harvard-ma.js        Harvard Map Collection georeferenced historic maps of Massachusetts (public COGs)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
 $dataDir = Join-Path $root 'data'
 New-Item -ItemType Directory -Force $dataDir | Out-Null
 
-function Write-Json($path, $rows) {
-  # one record per line keeps diffs readable
+function Write-Json($path, $rows, $var) {
+  # A plain script (window.X = [...]) so index.html also works when opened straight from disk; one record per line keeps diffs readable
   $lines = $rows | ForEach-Object { $_ | ConvertTo-Json -Compress -Depth 4 }
-  [IO.File]::WriteAllText($path, "[`n" + ($lines -join ",`n") + "`n]`n", [Text.UTF8Encoding]::new($false))
+  [IO.File]::WriteAllText($path, "window.$var = [`n" + ($lines -join ",`n") + "`n];`n", [Text.UTF8Encoding]::new($false))
 }
 
 # ---------- USGS topos ----------
@@ -38,7 +38,7 @@ $topos = foreach ($f in $feats) {
               b = @([math]::Round(($xs | Measure-Object -Minimum).Minimum, 4), [math]::Round(($ys | Measure-Object -Minimum).Minimum, 4),
                     [math]::Round(($xs | Measure-Object -Maximum).Maximum, 4), [math]::Round(($ys | Measure-Object -Maximum).Maximum, 4)) }
 }
-Write-Json (Join-Path $dataDir 'usgs-topos-ma.json') $topos
+Write-Json (Join-Path $dataDir 'usgs-topos-ma.js') $topos 'MA_TOPOS'
 Write-Host "Wrote $($topos.Count) USGS editions"
 
 # ---------- Harvard Map Collection ----------
@@ -79,5 +79,5 @@ $entries = $maps | Group-Object { ($_.t -replace '\s*[,:]\s*Plate\s+\S+.*$', '')
                     ($g | ForEach-Object { $_.b[2] } | Measure-Object -Maximum).Maximum, ($g | ForEach-Object { $_.b[3] } | Measure-Object -Maximum).Maximum)
               p = $plates }
 } | Sort-Object { $_.y }, { $_.t }
-Write-Json (Join-Path $dataDir 'harvard-ma.json') $entries
+Write-Json (Join-Path $dataDir 'harvard-ma.js') $entries 'MA_HARVARD'
 Write-Host "Wrote $($entries.Count) Harvard map entries from $(@($maps).Count) sheets"

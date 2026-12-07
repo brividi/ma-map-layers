@@ -671,8 +671,15 @@
 
   // Static indexes built by tools/build-indexes.ps1 (every MA USGS topo edition; Harvard's georeferenced maps).
   async function loadIndexes() {
-    const get = u => fetch(u).then(r => { if (!r.ok) throw new Error(r.status); return r.json(); });
-    const [topos, harvard] = await Promise.allSettled([get('data/usgs-topos-ma.json?v=4'), get('data/harvard-ma.json?v=4')]);
+    // Plain <script> files (not fetch) so the page also works when index.html is opened straight from disk.
+    const get = (u, name) => new Promise((ok, fail) => {
+      if (window[name]) return ok(window[name]);
+      const s = document.createElement('script'); s.src = u;
+      s.onload = () => (window[name] ? ok(window[name]) : fail(new Error('empty')));
+      s.onerror = () => fail(new Error('load ' + u));
+      document.head.appendChild(s);
+    });
+    const [topos, harvard] = await Promise.allSettled([get('data/usgs-topos-ma.js?v=5', 'MA_TOPOS'), get('data/harvard-ma.js?v=5', 'MA_HARVARD')]);
     if (topos.status === 'fulfilled') {
       for (const t of topos.value) {
         const [w, s, e, n] = t.b;
