@@ -1,0 +1,114 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>MA Map Layers — historic map overlay for Massachusetts</title>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
+        integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <aside id="sidebar">
+    <header>
+      <h1>MA Map Layers</h1>
+      <p class="sub">Stack historic maps of Massachusetts over each other to find old landmarks.</p>
+      <form id="search">
+        <input id="search-input" type="search" placeholder="Go to a town or address…" autocomplete="off">
+        <button type="submit">Go</button>
+      </form>
+    </header>
+
+    <nav class="tabs">
+      <button data-tab="maps" class="active">Maps here</button>
+      <button data-tab="stack">Stack <span id="stack-count">0</span></button>
+      <button data-tab="sites">My sites <span id="site-count">0</span></button>
+      <button data-tab="about">About</button>
+    </nav>
+
+    <section id="tab-maps" class="tab active">
+      <div class="years">
+        <label>Years <output id="year-out">1790 – 2026</output></label>
+        <div class="dual">
+          <input type="range" id="year-min" min="1790" max="2026" value="1790">
+          <input type="range" id="year-max" min="1790" max="2026" value="2026">
+        </div>
+        <div id="timeline" title="Each tick is a map available in this view. Click one to add it to the stack."></div>
+      </div>
+      <p id="maps-hint" class="hint"></p>
+      <div id="maps-list"></div>
+    </section>
+
+    <section id="tab-stack" class="tab">
+      <p class="hint">Top of the list draws on top. Drag the slider to fade a map; use Swipe to wipe the top map back and forth.</p>
+      <div class="row">
+        <label><input type="checkbox" id="labels-toggle"> Street labels on top</label>
+        <label><input type="checkbox" id="swipe-toggle"> Swipe top map</label>
+      </div>
+      <ol id="stack-list"></ol>
+      <button id="clear-stack" class="ghost">Clear stack</button>
+    </section>
+
+    <section id="tab-sites" class="tab">
+      <p class="hint">Mark spots you find: cellar holes, mills, old roads, find spots. Saved in this browser only.</p>
+      <div class="row">
+        <button id="add-site">+ Add a site</button>
+        <button id="export-sites" class="ghost">Export</button>
+        <label class="ghost button">Import<input type="file" id="import-sites" accept=".geojson,.json" hidden></label>
+      </div>
+      <ul id="sites-list"></ul>
+    </section>
+
+    <section id="tab-about" class="tab prose">
+      <h3>Where the maps come from</h3>
+      <ul>
+        <li><b>Town &amp; city atlases, 1798–1938</b> — georeferenced by the
+          <a href="https://www.leventhalmap.org/projects/digital-projects/atlascope/" target="_blank" rel="noopener">Leventhal Map &amp; Education Center</a> (Boston Public Library) for Atlascope. Building-by-building, with owner names. Mostly eastern MA cities and some towns.</li>
+        <li><b>USGS topographic maps, 1886–1989</b> — every edition from the USGS Historical Topographic Map Collection, served by Esri. Statewide. Shows houses as dots, mills, roads, cemeteries.</li>
+        <li><b>Aerial photos, 1990s–2025</b> and <b>LiDAR terrain</b> — <a href="https://www.mass.gov/orgs/massgis-bureau-of-geographic-information" target="_blank" rel="noopener">MassGIS</a>. The LiDAR hillshade strips away trees and often shows stone walls, cellar holes, old roads and mill dams.</li>
+        <li><b>Historic sites inventory</b> — the <a href="https://www.sec.state.ma.us/divisions/mhc/" target="_blank" rel="noopener">Massachusetts Historical Commission</a>'s inventory of historic buildings, structures, monuments and burial grounds (the data behind <a href="https://mhc-macris.net/" target="_blank" rel="noopener">MACRIS</a>), served by MassGIS. About 10,000 entries are marked demolished, which can point to buildings that are gone today. Archaeological site locations are kept confidential and are not included.</li>
+      </ul>
+      <p>Coverage is uneven: no source has a map for every town every year. Use “Maps here” to see what exists for the place on screen.</p>
+      <h3>Before you dig</h3>
+      <p>In Massachusetts, digging or collecting on state or public land needs a permit from the
+        <a href="https://www.sec.state.ma.us/divisions/mhc/" target="_blank" rel="noopener">Massachusetts Historical Commission</a> (State Archaeologist), and DCR land has its own rules for metal detecting.
+        On private land you need the owner's permission. Disturbing human burials, marked or unmarked, is a crime; stop and call police and the MHC if you find remains.
+        Sites you save here stay in your browser and are never uploaded.</p>
+    </section>
+  </aside>
+
+  <main id="map"></main>
+
+  <div id="site-dialog" class="dialog" hidden>
+    <form id="site-form">
+      <h3 id="site-form-title">New site</h3>
+      <label>Name <input name="name" required></label>
+      <label>Type
+        <select name="kind">
+          <option>Cellar hole / house site</option>
+          <option>Mill / dam</option>
+          <option>Old road / path</option>
+          <option>School / church / meeting house</option>
+          <option>Cemetery</option>
+          <option>Find spot</option>
+          <option>Possible dig area</option>
+          <option>Other landmark</option>
+        </select>
+      </label>
+      <label>Seen on map <input name="source" placeholder="e.g. 1894 USGS Framingham"></label>
+      <label>Notes <textarea name="notes" rows="4"></textarea></label>
+      <div class="row">
+        <button type="submit">Save</button>
+        <button type="button" id="site-cancel" class="ghost">Cancel</button>
+        <button type="button" id="site-delete" class="danger" hidden>Delete</button>
+      </div>
+    </form>
+  </div>
+
+  <div id="toast" hidden></div>
+
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
+          integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
+  <script src="app.js"></script>
+</body>
+</html>
